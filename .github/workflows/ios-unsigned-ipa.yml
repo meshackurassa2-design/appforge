@@ -7,12 +7,25 @@ on:
 
 jobs:
   build-unsigned-ipa:
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 45
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Select Xcode 26 (Swift 6.2 required by Expo SDK 58)
+        run: |
+          ls -d /Applications/Xcode*.app
+          LATEST_XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$LATEST_XCODE" ]; then
+            sudo xcode-select -s "$LATEST_XCODE/Contents/Developer"
+          else
+            LATEST_ANY=$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)
+            sudo xcode-select -s "$LATEST_ANY/Contents/Developer"
+          fi
+          xcodebuild -version
+          swift --version
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
