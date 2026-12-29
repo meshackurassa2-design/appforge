@@ -14,15 +14,13 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Select Xcode 26 (Swift 6.2 required by Expo SDK 58)
+      - name: Select Xcode 26.2 (Swift 6.2 required by Expo SDK 58)
         run: |
-          ls -d /Applications/Xcode*.app
-          LATEST_XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)
-          if [ -n "$LATEST_XCODE" ]; then
-            sudo xcode-select -s "$LATEST_XCODE/Contents/Developer"
+          if [ -d "/Applications/Xcode_26.2.app" ]; then
+            sudo xcode-select -s "/Applications/Xcode_26.2.app/Contents/Developer"
           else
-            LATEST_ANY=$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)
-            sudo xcode-select -s "$LATEST_ANY/Contents/Developer"
+            LATEST_XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)
+            sudo xcode-select -s "${LATEST_XCODE:-/Applications/Xcode.app}/Contents/Developer"
           fi
           xcodebuild -version
           swift --version
@@ -35,6 +33,23 @@ jobs:
 
       - name: Install dependencies
         run: npm ci --legacy-peer-deps
+
+      - name: Patch expo-modules-jsi Swift 6.2 sending check
+        run: |
+          python3 - <<'EOF'
+          p = "node_modules/expo-modules-jsi/apple/Sources/ExpoModulesJSI/Runtime/Values/JavaScriptObject.swift"
+          with open(p, "r") as f:
+              s = f.read()
+          old = "try JavaScriptActor.assumeIsolated {\n        try encode(JavaScriptValue.Slot(slot), runtime)\n      }"
+          new = "let slotAddress = UInt(bitPattern: slot)\n      try JavaScriptActor.assumeIsolated {\n        let localSlot = UnsafeMutablePointer<facebook.jsi.Value>(bitPattern: slotAddress)!\n        try encode(JavaScriptValue.Slot(localSlot), runtime)\n      }"
+          if old in s:
+              s = s.replace(old, new, 1)
+              with open(p, "w") as f:
+                  f.write(s)
+              print("Patched JavaScriptObject.swift cleanly")
+          else:
+              print("Pattern not found; skipping patch")
+          EOF
 
       - name: Write .env from GitHub Secrets (if set)
         env:
