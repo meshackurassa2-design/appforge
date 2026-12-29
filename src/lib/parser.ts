@@ -2,6 +2,7 @@ import { ProjectFile } from '@/types/appforge';
 
 export interface ParsedOutput {
   summary: string;
+  choices: string[];
   files: ProjectFile[];
   activeFilePath: string | null;
   bytesWritten: number;
@@ -20,6 +21,15 @@ function detectLanguage(path: string): ProjectFile['language'] {
 export function parseAssistantOutput(raw: string): ParsedOutput {
   const summaryMatch = raw.match(/<summary>([\s\S]*?)<\/summary>/i);
   const summary = summaryMatch ? summaryMatch[1].trim() : '';
+
+  const choicesMatch = raw.match(/<choices>([\s\S]*?)<\/choices>/i);
+  const choices = choicesMatch
+    ? choicesMatch[1]
+        .split('|')
+        .map((c) => c.trim())
+        .filter(Boolean)
+        .slice(0, 4)
+    : [];
 
   const files: ProjectFile[] = [];
   const fileRegex = /<file\s+path=["']([^"']+)["']\s*>([\s\S]*?)<\/file>/gi;
@@ -48,6 +58,7 @@ export function parseAssistantOutput(raw: string): ParsedOutput {
 
   return {
     summary,
+    choices,
     files,
     activeFilePath,
     bytesWritten: raw.length,
@@ -78,6 +89,7 @@ export function extractFallbackMessage(raw: string): string {
   const stripped = raw
     .replace(/<file[\s\S]*?<\/file>/gi, '')
     .replace(/<file[\s\S]*$/i, '')
+    .replace(/<choices[\s\S]*?<\/choices>/gi, '')
     .replace(/<\/?summary>/gi, '')
     .trim();
   if (stripped) return stripped;

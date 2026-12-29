@@ -6,11 +6,12 @@ import {
   OpenRouterSettings,
 } from '@/types/appforge';
 import { generateWithOpenRouter, OpenRouterMessage } from '@/lib/openrouter';
+import { notifyError, notifySuccess, typeTick } from '@/lib/haptics';
 import { extractFallbackMessage, mergeProjectFiles, parseAssistantOutput } from '@/lib/parser';
-import { BUILD_SYSTEM_PROMPT, formatWorkspaceFiles } from '@/lib/prompts';
+import { CONVERSATION_SYSTEM_PROMPT, formatWorkspaceFiles } from '@/lib/prompts';
 import { loadProjects, loadSettings, saveProjects, saveSettings, uid } from '@/lib/storage';
 
-interface GenerationState {
+export interface GenerationState {
   projectId: string;
   content: string;
   activeFilePath: string | null;
@@ -21,15 +22,14 @@ interface GenerationState {
 interface AppForgeContextValue {
   ready: boolean;
   projects: AppProject[];
+  activeProjectId: string | null;
+  activeProject: AppProject | null;
   settings: OpenRouterSettings;
   generation: GenerationState | null;
   updateSettings: (next: OpenRouterSettings) => Promise<void>;
-  createAndBuildProject: (params: {
-    prompt: string;
-    appType: string;
-    visualStyle: string;
-  }) => Promise<string>;
-  sendFollowUp: (projectId: string, prompt: string) => Promise<void>;
+  startNewChat: () => void;
+  selectProject: (projectId: string) => void;
+  sendMessage: (text: string, targetProjectId?: string, forceNew?: boolean) => Promise<string>;
   stopGeneration: () => void;
   deleteProject: (projectId: string) => void;
   duplicateProject: (projectId: string) => void;
@@ -40,6 +40,7 @@ const AppForgeContext = createContext<AppForgeContextValue | null>(null);
 export function AppForgeProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
   const [projects, setProjects] = useState<AppProject[]>([]);
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [settings, setSettings] = useState<OpenRouterSettings>(DEFAULT_SETTINGS);
   const [generation, setGeneration] = useState<GenerationState | null>(null);
 
@@ -66,10 +67,53 @@ export function AppForgeProvider({ children }: { children: React.ReactNode }) {
     await saveSettings(next);
   }, []);
 
-  const runBuild = useCallback(
-    async (projectId: string, prompt: string, baseProject?: AppProject) => {
-      const target = baseProject || projectsRef.current.find((p) => p.id === projectId);
-      if (!target) return;
+  const startNewChat = useCallback(() => {
+    abortRef.current?.abort();
+    setGeneration(null);
+    setActiveProjectId(null);
+  }, []);
+
+  const selectProject = useCallback((projectId: string) => {
+    setActiveProjectId(projectId);
+  }, []);
+
+  const sendMessage = useCallback(
+    async (
+      rawText: string,
+      explicitProjectId?: string,
+      forceNew = false
+    ): Promise<string> => {
+      const text = rawText.trim();
+      if (!text) return explicitProjectId || activeProjectId || '';
+
+      let projectId = forceNew ? null : (explicitProjectId ?? activeProjectId);
+      let target = projectId ? projectsRef.current.find((p) => p.id === projectId) : undefined;
+
+      if (!target) {
+        const now = Date.now();
+        const shortTitle =
+          text
+            .replace(/^(build|create|make|design|i want|give me)\s+(me\s+)?(a|an)\s+/i, '')
+            .split(/[.,?\n]/)[0]
+            .trim()
+            .slice(0, 26) || 'New App';
+
+        target = {
+          id: uid('proj'),
+          name: shortTitle.charAt(0).toUpperCase() + shortTitle.slice(1),
+          description: text.slice(0, 120),
+          appType: 'App',
+          visualStyle: 'Modern',
+          createdAt: now,
+          updatedAt: now,
+          files: [],
+          messages: [],
+        };
+        projectId = target.id;
+        projectsRef.current = [target, ...projectsRef.current];
+        setActiveProjectId(projectId);
+        setProjects((prev) => [target!, ...prev]);
+      }
 
       abortRef.current?.abort();
       const controller = new AbortController();
@@ -78,55 +122,66 @@ export function AppForgeProvider({ children }: { children: React.ReactNode }) {
       const userMsg: ChatMessage = {
         id: uid('msg'),
         role: 'user',
-        content: prompt,
-        mode: 'build',
+        content: text,
         timestamp: Date.now(),
       };
 
+      const pid = target.id;
+      const baseFiles = target.files;
+      const priorMessages = target.messages;
+
       setProjects((prev) =>
         prev.map((p) =>
-          p.id === projectId
+          p.id === pid
             ? { ...p, updatedAt: Date.now(), messages: [...p.messages, userMsg] }
             : p
         )
       );
 
       if (!settings.apiKey.trim()) {
-        const missingMsg: ChatMessage = {
-          id: uid('msg'),
-          role: 'assistant',
-          content: '',
-          error: 'Add your OpenRouter API key in the Settings tab to build apps.',
-          timestamp: Date.now(),
-        };
+        notifyError();
         setProjects((prev) =>
           prev.map((p) =>
-            p.id === projectId ? { ...p, messages: [...p.messages, missingMsg] } : p
+            p.id === pid
+              ? {
+                  ...p,
+                  messages: [
+                    ...p.messages,
+                    {
+                      id: uid('msg'),
+                      role: 'assistant',
+                      content: '',
+                      error: 'Add your OpenRouter API key in Settings.',
+                      timestamp: Date.now(),
+                    },
+                  ],
+                }
+              : p
           )
         );
-        return;
+        return pid;
       }
 
       setGeneration({
-        projectId,
+        projectId: pid,
         content: '',
         activeFilePath: null,
         bytesWritten: 0,
         startedAt: Date.now(),
       });
 
-      const history: OpenRouterMessage[] = target.messages
+      const history: OpenRouterMessage[] = priorMessages
         .filter((m) => !m.error && m.content.trim())
-        .slice(-6)
+        .slice(-20)
         .map((m) => ({
           role: m.role === 'user' ? 'user' : 'assistant',
           content: m.content,
         }));
 
-      const contextMessage = `${prompt}\n\n## Project Preferences\n- App Type: ${target.appType}\n- Visual Style: ${target.visualStyle}\n- Follow the App vs. Website responsive layout rules and make it fit phone, tablet, and desktop.${formatWorkspaceFiles(target.files)}`;
+      const contextMessage = `${text}${formatWorkspaceFiles(baseFiles)}`;
 
       const apiMessages: OpenRouterMessage[] = [
-        { role: 'system', content: BUILD_SYSTEM_PROMPT },
+        { role: 'system', content: CONVERSATION_SYSTEM_PROMPT },
         ...history,
         { role: 'user', content: contextMessage },
       ];
@@ -136,6 +191,7 @@ export function AppForgeProvider({ children }: { children: React.ReactNode }) {
           apiMessages,
           settings,
           (full) => {
+            typeTick(190);
             const parsed = parseAssistantOutput(full);
             setGeneration((prev) =>
               prev
@@ -158,20 +214,26 @@ export function AppForgeProvider({ children }: { children: React.ReactNode }) {
           id: uid('msg'),
           role: 'assistant',
           content: summary,
-          mode: 'build',
-          filesChanged: parsed.files.length ? parsed.files.map((f) => f.path) : undefined,
+          choices: parsed.choices.length > 0 ? parsed.choices : undefined,
+          filesChanged: parsed.files.length > 0 ? parsed.files.map((f) => f.path) : undefined,
           model: result.model,
           durationMs: result.durationMs,
           timestamp: Date.now(),
         };
 
+        if (parsed.files.length > 0) {
+          notifySuccess();
+        } else {
+          typeTick(0);
+        }
+
         setProjects((prev) =>
           prev.map((p) =>
-            p.id === projectId
+            p.id === pid
               ? {
                   ...p,
                   updatedAt: Date.now(),
-                  files: parsed.files.length ? mergeProjectFiles(p.files, parsed.files) : p.files,
+                  files: parsed.files.length > 0 ? mergeProjectFiles(p.files, parsed.files) : p.files,
                   messages: [...p.messages, assistantMsg],
                 }
               : p
@@ -181,7 +243,7 @@ export function AppForgeProvider({ children }: { children: React.ReactNode }) {
         if ((err as Error)?.name === 'AbortError') {
           setProjects((prev) =>
             prev.map((p) =>
-              p.id === projectId
+              p.id === pid
                 ? {
                     ...p,
                     messages: [
@@ -189,7 +251,7 @@ export function AppForgeProvider({ children }: { children: React.ReactNode }) {
                       {
                         id: uid('msg'),
                         role: 'assistant',
-                        content: 'Generation stopped.',
+                        content: 'Stopped.',
                         timestamp: Date.now(),
                       },
                     ],
@@ -198,15 +260,16 @@ export function AppForgeProvider({ children }: { children: React.ReactNode }) {
             )
           );
         } else {
+          notifyError();
           const message =
             err instanceof Error && err.message === 'NO_API_KEY'
               ? 'Add your OpenRouter API key in Settings.'
               : err instanceof Error
                 ? err.message
-                : 'Failed to generate app.';
+                : 'Something went wrong.';
           setProjects((prev) =>
             prev.map((p) =>
-              p.id === projectId
+              p.id === pid
                 ? {
                     ...p,
                     messages: [
@@ -228,64 +291,23 @@ export function AppForgeProvider({ children }: { children: React.ReactNode }) {
         setGeneration(null);
         abortRef.current = null;
       }
+
+      return pid;
     },
-    [settings]
-  );
-
-  const createAndBuildProject = useCallback(
-    async ({
-      prompt,
-      appType,
-      visualStyle,
-    }: {
-      prompt: string;
-      appType: string;
-      visualStyle: string;
-    }) => {
-      const now = Date.now();
-      const shortTitle =
-        prompt
-          .replace(/^(build|create|make|design)\s+(me\s+)?(a|an)\s+/i, '')
-          .split(/[.,\n]/)[0]
-          .trim()
-          .slice(0, 28) || 'New App';
-
-      const newProject: AppProject = {
-        id: uid('proj'),
-        name: shortTitle.charAt(0).toUpperCase() + shortTitle.slice(1),
-        description: prompt.slice(0, 140),
-        appType,
-        visualStyle,
-        createdAt: now,
-        updatedAt: now,
-        files: [],
-        messages: [],
-      };
-
-      setProjects((prev) => [newProject, ...prev]);
-      // Fire build asynchronously so Studio opens immediately with the live build UX
-      setTimeout(() => {
-        runBuild(newProject.id, prompt, newProject);
-      }, 40);
-      return newProject.id;
-    },
-    [runBuild]
-  );
-
-  const sendFollowUp = useCallback(
-    async (projectId: string, prompt: string) => {
-      await runBuild(projectId, prompt);
-    },
-    [runBuild]
+    [activeProjectId, settings]
   );
 
   const stopGeneration = useCallback(() => {
     abortRef.current?.abort();
   }, []);
 
-  const deleteProject = useCallback((projectId: string) => {
-    setProjects((prev) => prev.filter((p) => p.id !== projectId));
-  }, []);
+  const deleteProject = useCallback(
+    (projectId: string) => {
+      setProjects((prev) => prev.filter((p) => p.id !== projectId));
+      if (activeProjectId === projectId) setActiveProjectId(null);
+    },
+    [activeProjectId]
+  );
 
   const duplicateProject = useCallback((projectId: string) => {
     setProjects((prev) => {
@@ -305,21 +327,25 @@ export function AppForgeProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
+  const activeProject = projects.find((p) => p.id === activeProjectId) || null;
+
   return (
     <AppForgeContext
       value={{
         ready,
         projects,
+        activeProjectId,
+        activeProject,
         settings,
         generation,
         updateSettings,
-        createAndBuildProject,
-        sendFollowUp,
+        startNewChat,
+        selectProject,
+        sendMessage,
         stopGeneration,
         deleteProject,
         duplicateProject,
-      }}
-    >
+      }}>
       {children}
     </AppForgeContext>
   );

@@ -42,16 +42,21 @@ export async function saveProjects(projects: AppProject[]): Promise<void> {
 }
 
 export async function loadSettings(): Promise<OpenRouterSettings> {
+  const envKey = process.env.EXPO_PUBLIC_OPENROUTER_API_KEY || '';
   try {
     const raw =
       process.env.EXPO_OS === 'web'
         ? await AsyncStorage.getItem(SETTINGS_KEY)
         : await SecureStore.getItemAsync(SETTINGS_KEY);
-    if (!raw) return { ...DEFAULT_SETTINGS };
+    if (!raw) return { ...DEFAULT_SETTINGS, apiKey: envKey };
     const parsed = JSON.parse(raw);
-    return { ...DEFAULT_SETTINGS, ...parsed };
+    return {
+      ...DEFAULT_SETTINGS,
+      ...parsed,
+      apiKey: (parsed?.apiKey && String(parsed.apiKey).trim()) || envKey,
+    };
   } catch {
-    return { ...DEFAULT_SETTINGS };
+    return { ...DEFAULT_SETTINGS, apiKey: envKey };
   }
 }
 
@@ -67,3 +72,4 @@ export async function saveSettings(settings: OpenRouterSettings): Promise<void> 
     // Ignore storage errors gracefully
   }
 }
+

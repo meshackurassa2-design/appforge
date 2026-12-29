@@ -1,3 +1,4 @@
+import { fetch as expoFetch } from 'expo/fetch';
 import { OpenRouterSettings } from '@/types/appforge';
 
 export interface OpenRouterMessage {
@@ -21,20 +22,20 @@ export function getActiveModel(settings: OpenRouterSettings): string {
 function buildFriendlyError(status: number, rawMessage: string, model: string): string {
   const msg = rawMessage || `Request failed (${status})`;
   if (status === 401) {
-    return 'Invalid OpenRouter API key (401). Open Settings to verify your key.';
+    return 'Invalid OpenRouter API key (401). Check Settings.';
   }
   if (status === 402) {
     return model.endsWith(':free')
-      ? `OpenRouter credit/account issue (402): ${msg}`
-      : `Insufficient credits (402) for "${model}". Switch to "Nemotron 3.5 Super (Free)" in Settings.`;
+      ? `OpenRouter account issue (402): ${msg}`
+      : `Insufficient credits (402) for "${model}". Switch to a free model in Settings.`;
   }
   if (status === 429) {
-    return 'Rate limited by OpenRouter (429). Wait a moment and try again.';
+    return 'Rate limited (429). Wait a moment and try again.';
   }
   if (status === 404) {
-    return `Model "${model}" is unavailable on OpenRouter (404).`;
+    return `Model "${model}" unavailable (404).`;
   }
-  return `OpenRouter error (${status}): ${msg}`;
+  return `Error (${status}): ${msg}`;
 }
 
 export async function generateWithOpenRouter(
@@ -44,18 +45,14 @@ export async function generateWithOpenRouter(
   signal?: AbortSignal
 ): Promise<GenerateResult> {
   const key = settings.apiKey.trim();
-  if (!key) {
-    throw new Error('NO_API_KEY');
-  }
+  if (!key) throw new Error('NO_API_KEY');
 
   const model = getActiveModel(settings);
   const startTime = Date.now();
-  const canStream = typeof ReadableStream !== 'undefined' && process.env.EXPO_OS === 'web';
-
   const payload: Record<string, unknown> = {
     model,
     messages,
-    stream: canStream,
+    stream: true,
     temperature: settings.temperature,
     max_tokens: 32768,
   };
@@ -64,12 +61,14 @@ export async function generateWithOpenRouter(
     payload.reasoning = { effort: settings.reasoningEffort };
   }
 
-  const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+  const fetchImpl = process.env.EXPO_OS === 'web' ? fetch : expoFetch;
+
+  const response = await fetchImpl('https://openrouter.ai/api/v1/chat/completions', {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${key}`,
       'Content-Type': 'application/json',
-      'X-Title': 'AppForge Mobile (Mirry Mirry)',
+      'X-Title': 'AppForge Mobile',
     },
     body: JSON.stringify(payload),
     signal,
@@ -86,19 +85,25 @@ export async function generateWithOpenRouter(
     throw new Error(buildFriendlyError(response.status, errMsg, model));
   }
 
-  // Native fallback (Hermes does not always expose response.body.getReader)
-  if (!canStream || !response.body || typeof response.body.getReader !== 'function') {
-    const json = await response.json();
-    const content = json?.choices?.[0]?.message?.content || '';
-    if (!content) {
-      throw new Error('OpenRouter returned an empty response.');
+  if (!response.body || typeof response.body.getReader !== 'function') {
+    const text = await response.text();
+    let fullContent = '';
+    for (const rawLine of text.split('\n')) {
+      const line = rawLine.trim();
+      if (!line.startsWith('data:')) continue;
+      const dataStr = line.slice(5).trim();
+      if (dataStr === '[DONE]') continue;
+      try {
+        const parsed = JSON.parse(dataStr);
+        const chunk = parsed?.choices?.[0]?.delta?.content;
+        if (typeof chunk === 'string') fullContent += chunk;
+      } catch {
+        // skip
+      }
     }
-    onDelta?.(content);
-    return {
-      content,
-      model,
-      durationMs: Date.now() - startTime,
-    };
+    if (!fullContent) throw new Error('Empty response from OpenRouter.');
+    onDelta?.(fullContent);
+    return { content: fullContent, model, durationMs: Date.now() - startTime };
   }
 
   const reader = response.body.getReader();
@@ -126,7 +131,7 @@ export async function generateWithOpenRouter(
           onDelta?.(fullContent);
         }
       } catch {
-        // Ignore partial chunks
+        // Ignore partial chunk
       }
     }
   }
@@ -151,7 +156,7 @@ export async function testOpenRouterConnection(
       headers: {
         Authorization: `Bearer ${settings.apiKey.trim()}`,
         'Content-Type': 'application/json',
-        'X-Title': 'AppForge Mobile (Mirry Mirry)',
+        'X-Title': 'AppForge Mobile',
       },
       body: JSON.stringify({
         model,
@@ -174,11 +179,11 @@ export async function testOpenRouterConnection(
 
     const data = await res.json();
     const reply = data?.choices?.[0]?.message?.content?.trim() || 'Connected';
-    return { ok: true, message: `Connected to ${model} ("${reply.slice(0, 24)}")` };
+    return { ok: true, message: `Connected (${reply.slice(0, 20)})` };
   } catch (err) {
     return {
       ok: false,
-      message: err instanceof Error ? err.message : 'Network error connecting to OpenRouter',
+      message: err instanceof Error ? err.message : 'Network error',
     };
   }
 }

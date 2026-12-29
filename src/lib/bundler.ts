@@ -64,3 +64,4 @@ export function bundleProjectToHtml(files: ProjectFile[]): string {
 
   return html;
 }
+
