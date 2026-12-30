@@ -147,6 +147,7 @@ export default function ProjectChatScreen() {
         <ScrollView
           ref={scrollRef}
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="interactive"
           contentContainerStyle={{
             flexGrow: 1,
             paddingHorizontal: 16,

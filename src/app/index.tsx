@@ -4,11 +4,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Animated,
+  Keyboard,
   KeyboardAvoidingView,
   Pressable,
   ScrollView,
   Text,
   TextInput,
+  TouchableWithoutFeedback,
   useWindowDimensions,
   View,
 } from 'react-native';
@@ -134,6 +136,7 @@ export default function HomeScreen() {
   const handleSubmit = async (textOverride?: string) => {
     const cleaned = (textOverride ?? prompt).trim();
     if (!cleaned) return;
+    Keyboard.dismiss();
     tapLight();
     setPrompt('');
     const pid = await sendMessage(cleaned, undefined, true);
@@ -285,7 +288,8 @@ export default function HomeScreen() {
         <KeyboardAvoidingView
           style={{ flex: 1 }}
           behavior={process.env.EXPO_OS === 'ios' ? 'padding' : undefined}>
-          {/* Full-screen edge-to-edge Reactive Ambient Aurora */}
+          {/* Tap anywhere outside the input to hide keyboard */}
+          <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
           <View
             style={{
               flex: 1,
@@ -554,6 +558,7 @@ export default function HomeScreen() {
               <View style={{ height: 12 }} />
             )}
           </View>
+          </TouchableWithoutFeedback>
         </KeyboardAvoidingView>
 
         {/* Tap scrim to close drawer */}

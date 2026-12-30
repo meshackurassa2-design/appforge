@@ -62,6 +62,7 @@ export default function SettingsModal() {
 
       <ScrollView
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="interactive"
         contentContainerStyle={{ padding: 18, paddingBottom: 48, gap: 16 }}>
         {/* Header matching Screenshots 4 & 5 */}
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
