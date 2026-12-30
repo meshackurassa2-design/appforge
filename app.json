@@ -8,7 +8,7 @@
     "scheme": "mirrymirry",
     "userInterfaceStyle": "dark",
     "ios": {
-      "icon": "./assets/expo.icon",
+      "icon": "./assets/images/icon.png",
       "bundleIdentifier": "com.mirrymirry.appforge",
       "infoPlist": {
         "NSMicrophoneUsageDescription": "AppForge uses the microphone so you can dictate app ideas with your voice.",
