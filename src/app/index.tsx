@@ -383,7 +383,7 @@ export default function HomeScreen() {
             </Pressable>
 
             {/* Centered Hero Headline + Prompt Composer */}
-            <View style={{ gap: 20, marginBottom: 48 }}>
+            <View style={{ gap: 18, marginBottom: 18 }}>
               <Text
                 style={{
                   color: 'rgba(255,255,255,0.9)',
@@ -410,7 +410,7 @@ export default function HomeScreen() {
                   paddingHorizontal: 18,
                   paddingTop: 16,
                   paddingBottom: 14,
-                  gap: 18,
+                  gap: 14,
                   shadowColor: mode === 'Build' ? '#38bdf8' : '#ff3b8e',
                   shadowOpacity: prompt.trim().length > 0 ? 0.55 : 0.28,
                   shadowRadius: prompt.trim().length > 0 ? 28 : 18,
@@ -422,9 +422,11 @@ export default function HomeScreen() {
                   placeholder="Build me an..."
                   placeholderTextColor="rgba(255,255,255,0.4)"
                   multiline
+                  scrollEnabled
                   textAlignVertical="top"
                   style={{
                     minHeight: 44,
+                    maxHeight: 150,
                     color: '#ffffff',
                     fontSize: 16,
                     lineHeight: 22,
