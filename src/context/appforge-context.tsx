@@ -1,4 +1,5 @@
 import React, { createContext, use, useCallback, useEffect, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 import {
   AppProject,
   ChatMessage,
@@ -47,6 +48,21 @@ export function AppForgeProvider({ children }: { children: React.ReactNode }) {
   const projectsRef = useRef<AppProject[]>(projects);
   projectsRef.current = projects;
   const abortRef = useRef<AbortController | null>(null);
+  const lastChunkAtRef = useRef<number>(0);
+
+  // If iOS suspends JS while backgrounded and freezes a live stream, recover cleanly on resume
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active' && generation && lastChunkAtRef.current > 0) {
+        const stalledMs = Date.now() - lastChunkAtRef.current;
+        if (stalledMs > 25000) {
+          abortRef.current?.abort();
+          setGeneration(null);
+        }
+      }
+    });
+    return () => sub.remove();
+  }, [generation]);
 
   useEffect(() => {
     Promise.all([loadProjects(), loadSettings()]).then(([p, s]) => {
@@ -162,6 +178,7 @@ export function AppForgeProvider({ children }: { children: React.ReactNode }) {
         return pid;
       }
 
+      lastChunkAtRef.current = Date.now();
       setGeneration({
         projectId: pid,
         content: '',
@@ -191,6 +208,7 @@ export function AppForgeProvider({ children }: { children: React.ReactNode }) {
           apiMessages,
           settings,
           (full) => {
+            lastChunkAtRef.current = Date.now();
             typeTick(190);
             const parsed = parseAssistantOutput(full);
             setGeneration((prev) =>
